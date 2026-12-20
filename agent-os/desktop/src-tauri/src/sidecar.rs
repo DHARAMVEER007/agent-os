@@ -155,15 +155,25 @@ fn spawn_and_wait_ready(app: &AppHandle) -> Result<SidecarState, IoError> {
         .map_err(|error| IoError::other(format!("app data dir unavailable: {error}")))?;
     std::fs::create_dir_all(&data_dir)?;
 
-    let child = Command::new("uv")
+    let mut command = Command::new("uv");
+    command
         .args(["run", "python", "-m", "agentos"])
         .current_dir(&service_dir)
         .env("AGENTOS_HOST", "127.0.0.1")
         .env("AGENTOS_PORT", port.to_string())
         .env("AGENTOS_SESSION_TOKEN", &token)
-        .env("AGENTOS_DATA_DIR", data_dir)
-        .env("AGENTOS_SIMULATE_INTERVAL_SECONDS", "30")
-        .env("AGENTOS_LOG_LEVEL", "warning")
+        .env("AGENTOS_DATA_DIR", &data_dir)
+        .env("AGENTOS_SIMULATE_INTERVAL_SECONDS", "0")
+        .env("AGENTOS_OUTLOOK_POLL_SECONDS", "60")
+        .env("AGENTOS_LOG_LEVEL", "warning");
+
+    if let Ok(client_id) = std::env::var("AGENTOS_MS_CLIENT_ID") {
+        if !client_id.trim().is_empty() {
+            command.env("AGENTOS_MS_CLIENT_ID", client_id);
+        }
+    }
+
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

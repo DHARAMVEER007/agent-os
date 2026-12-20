@@ -12,6 +12,9 @@ import {
 } from "../../components/icons";
 import { startWindowDrag } from "../../lib/tauri/widgetWindow";
 import { ApprovalScreen } from "../approvals/ApprovalScreen";
+import { WorkSummary } from "../ask/WorkSummary";
+import type { WorkSnapshot } from "../../lib/api/work";
+import { emptyWork } from "../../lib/api/work";
 import { iconFor, toneFor } from "../notifications/appearance";
 import type {
   AgentNotification,
@@ -27,6 +30,7 @@ import type {
   AccountId,
   ConnectedAccount,
   DesktopPreferences,
+  EmailFilterSettings,
   NotificationPreferences,
 } from "../settings/settingsModel";
 
@@ -37,22 +41,33 @@ interface AgentPanelProps {
   agentName: string;
   connectedAccounts: Partial<Record<AccountId, ConnectedAccount>>;
   desktopPreferences: DesktopPreferences;
+  emailFilterSettings?: EmailFilterSettings;
+  isRefreshingWork?: boolean;
+  jiraError?: string | null;
   notificationPreferences: NotificationPreferences;
   notifications: AgentNotification[];
   onCollapse: () => void;
-  onConnectOutlook: () => void;
+  onConnectJira?: () => void | Promise<void>;
+  onConnectOutlook: () => void | Promise<void>;
   onDesktopChange: (next: DesktopPreferences) => void;
+  onDisconnectJira?: () => void;
   onDisconnectOutlook: () => void;
+  onEmailFilterChange?: (next: EmailFilterSettings) => void;
+  onClearRead: () => void;
   onMarkAllRead: () => void;
   onMarkRead: (id: number) => void;
   onNotificationChange: (next: NotificationPreferences) => void;
+  onOpenUrl?: (url: string) => void;
+  onRefreshWork?: () => void;
   onSaveReplyDraft: (
     id: number,
     draft: Pick<ReplyDraft, "subject" | "draftBody">,
   ) => void;
   onTabChange: (tab: PanelTab) => void;
+  outlookError?: string | null;
   productVersion: string;
   unreadCount: number;
+  work?: WorkSnapshot;
 }
 
 export function AgentPanel({
@@ -60,22 +75,34 @@ export function AgentPanel({
   agentName,
   connectedAccounts,
   desktopPreferences,
+  emailFilterSettings,
+  isRefreshingWork = false,
+  jiraError = null,
   notificationPreferences,
   notifications,
   onCollapse,
+  onConnectJira,
   onConnectOutlook,
   onDesktopChange,
+  onDisconnectJira,
   onDisconnectOutlook,
+  onEmailFilterChange,
+  onClearRead,
   onMarkAllRead,
   onMarkRead,
   onNotificationChange,
+  onOpenUrl = () => {},
+  onRefreshWork = () => {},
   onSaveReplyDraft,
   onTabChange,
+  outlookError = null,
   productVersion,
   unreadCount,
+  work = emptyWork,
 }: AgentPanelProps) {
   const [isShowingRead, setIsShowingRead] = useState(false);
   const [approvalId, setApprovalId] = useState<number | null>(null);
+  const [inspectedId, setInspectedId] = useState<number | null>(null);
 
   const read = selectRead(notifications);
   const visible = isShowingRead ? read : selectUnread(notifications);
@@ -95,21 +122,38 @@ export function AgentPanel({
   }
 
   function handleNotificationClick(notification: AgentNotification) {
-    if (notification.isRead) {
+    if (inspectedId === notification.id) {
+      setInspectedId(null);
       return;
     }
 
+    // If another notification was previously inspected and unread, mark it as read!
+    // This triggers the Outlook read sync as well.
+    if (inspectedId !== null) {
+      const prev = notifications.find((n) => n.id === inspectedId);
+      if (prev && !prev.isRead) {
+        onMarkRead(prev.id);
+      }
+    }
+
     if (requiresReplyApproval(notification)) {
+      setInspectedId(null);
       setApprovalId(notification.id);
       return;
     }
 
-    onMarkRead(notification.id);
+    setInspectedId(notification.id);
+  }
+
+  function handleMarkInspectedRead(id: number) {
+    onMarkRead(id);
+    setInspectedId(null);
   }
 
   function finishApproval(id: number) {
     onMarkRead(id);
     setApprovalId(null);
+    setInspectedId(null);
   }
 
   return (
@@ -174,18 +218,38 @@ export function AgentPanel({
                   {isShowingRead ? "Already read" : "Needs attention"}
                 </h2>
                 {isShowingRead ? (
-                  <button
-                    className="text-button"
-                    onClick={() => setIsShowingRead(false)}
-                    type="button"
-                  >
-                    Back
-                  </button>
+                  <span className="section-heading__actions">
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        setInspectedId(null);
+                        setIsShowingRead(false);
+                      }}
+                      type="button"
+                    >
+                      Back
+                    </button>
+                    {read.length > 0 ? (
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          setInspectedId(null);
+                          onClearRead();
+                        }}
+                        type="button"
+                      >
+                        Clear read
+                      </button>
+                    ) : null}
+                  </span>
                 ) : (
                   <button
                     className="text-button"
                     disabled={unreadCount === 0}
-                    onClick={onMarkAllRead}
+                    onClick={() => {
+                      setInspectedId(null);
+                      onMarkAllRead();
+                    }}
                     type="button"
                   >
                     Mark all read
@@ -203,18 +267,26 @@ export function AgentPanel({
                 <ul className="notification-list">
                   {visible.map((notification) => {
                     const SourceIcon = iconFor(notification.source);
+                    const isInspected = inspectedId === notification.id;
 
                     return (
                       <li key={notification.id}>
-                        <button
+                        <div
+                          aria-expanded={isInspected}
                           className={`notification-card tone-${toneFor(notification)}${
                             notification.isRead
                               ? " notification-card--read"
                               : ""
-                          }`}
-                          disabled={notification.isRead}
+                          }${isInspected ? " notification-card--inspected" : ""}`}
                           onClick={() => handleNotificationClick(notification)}
-                          type="button"
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              handleNotificationClick(notification);
+                            }
+                          }}
+                          role="button"
+                          tabIndex={0}
                         >
                           <span
                             className="notification-icon"
@@ -242,7 +314,47 @@ export function AgentPanel({
                               />
                             )}
                           </span>
-                        </button>
+                          {isInspected && (
+                            <div className="notification-actions">
+                              {requiresReplyApproval(notification) && (
+                                <button
+                                  className="primary-button notification-action-btn"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setInspectedId(null);
+                                    setApprovalId(notification.id);
+                                  }}
+                                  type="button"
+                                >
+                                  Review draft
+                                </button>
+                              )}
+                              {!notification.isRead ? (
+                                <button
+                                  className="text-button notification-action-btn"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    handleMarkInspectedRead(notification.id);
+                                  }}
+                                  type="button"
+                                >
+                                  Mark as read
+                                </button>
+                              ) : (
+                                <button
+                                  className="text-button notification-action-btn"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setInspectedId(null);
+                                  }}
+                                  type="button"
+                                >
+                                  Close
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </li>
                     );
                   })}
@@ -254,7 +366,10 @@ export function AgentPanel({
               <div className="panel-footer">
                 <button
                   className="pill-button"
-                  onClick={() => setIsShowingRead(!isShowingRead)}
+                  onClick={() => {
+                    setInspectedId(null);
+                    setIsShowingRead(!isShowingRead);
+                  }}
                   type="button"
                 >
                   {isShowingRead ? "Hide read" : `Show ${read.length} read`}
@@ -277,11 +392,18 @@ export function AgentPanel({
               <h2 id="ask-title">Ask {agentName}</h2>
             </div>
           </div>
-          <p className="empty-state">
-            Chat with {agentName} will live here once the background service is
-            connected. For now, review Activity and connect accounts in
-            Settings.
-          </p>
+          <div className="ask-scroll">
+            <WorkSummary
+              isRefreshing={isRefreshingWork}
+              jira={work.jira}
+              onConnectJira={() => onTabChange("settings")}
+              onOpenUrl={onOpenUrl}
+              onRefresh={onRefreshWork}
+            />
+            <p className="empty-state">
+              Chat with {agentName} about this work arrives in a later update.
+            </p>
+          </div>
         </section>
       )}
 
@@ -290,11 +412,17 @@ export function AgentPanel({
           agentName={agentName}
           connectedAccounts={connectedAccounts}
           desktopPreferences={desktopPreferences}
+          emailFilterSettings={emailFilterSettings}
           notificationPreferences={notificationPreferences}
+          jiraError={jiraError}
+          onConnectJira={onConnectJira}
           onConnectOutlook={onConnectOutlook}
           onDesktopChange={onDesktopChange}
+          onDisconnectJira={onDisconnectJira}
           onDisconnectOutlook={onDisconnectOutlook}
+          onEmailFilterChange={onEmailFilterChange}
           onNotificationChange={onNotificationChange}
+          outlookError={outlookError}
           productVersion={productVersion}
         />
       )}

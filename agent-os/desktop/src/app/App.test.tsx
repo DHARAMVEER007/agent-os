@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,11 +8,30 @@ import {
 } from "../features/notifications/mockNotifications";
 import { App } from "./App";
 
-const { invoke, listen, onFocusChanged, startDragging } = vi.hoisted(() => ({
+const {
+  invoke,
+  listen,
+  onFocusChanged,
+  startDragging,
+  loadConnectedAccounts,
+  startOutlookConnect,
+  disconnectOutlookRemote,
+  startJiraConnect,
+  disconnectJiraRemote,
+  loadWork,
+  refreshWorkRemote,
+} = vi.hoisted(() => ({
   invoke: vi.fn().mockResolvedValue(undefined),
   listen: vi.fn().mockResolvedValue(() => {}),
   onFocusChanged: vi.fn().mockResolvedValue(() => {}),
   startDragging: vi.fn().mockResolvedValue(undefined),
+  loadConnectedAccounts: vi.fn().mockResolvedValue({}),
+  startOutlookConnect: vi.fn(),
+  disconnectOutlookRemote: vi.fn().mockResolvedValue(true),
+  startJiraConnect: vi.fn(),
+  disconnectJiraRemote: vi.fn().mockResolvedValue(true),
+  loadWork: vi.fn().mockResolvedValue(null),
+  refreshWorkRemote: vi.fn().mockResolvedValue(null),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -22,6 +41,29 @@ vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onFocusChanged, startDragging }),
 }));
+
+vi.mock("../lib/api/accounts", () => ({
+  loadConnectedAccounts,
+  startOutlookConnect,
+  disconnectOutlookRemote,
+  startJiraConnect,
+  disconnectJiraRemote,
+}));
+
+vi.mock("../lib/api/work", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/api/work")>();
+  return { ...actual, loadWork, refreshWorkRemote };
+});
+
+vi.mock("../lib/api/notifications", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../lib/api/notifications")>();
+  return {
+    ...actual,
+    loadNotifications: vi.fn().mockResolvedValue(mockNotifications),
+    subscribeToNotificationEvents: () => () => {},
+  };
+});
 
 const unreadCount = countUnread(mockNotifications);
 const readCount = selectRead(mockNotifications).length;
@@ -65,6 +107,18 @@ describe("App", () => {
     onFocusChanged.mockReset();
     onFocusChanged.mockResolvedValue(() => {});
     startDragging.mockClear();
+    loadConnectedAccounts.mockReset();
+    loadConnectedAccounts.mockResolvedValue({});
+    startOutlookConnect.mockReset();
+    disconnectOutlookRemote.mockReset();
+    disconnectOutlookRemote.mockResolvedValue(true);
+    startJiraConnect.mockReset();
+    disconnectJiraRemote.mockReset();
+    disconnectJiraRemote.mockResolvedValue(true);
+    loadWork.mockReset();
+    loadWork.mockResolvedValue(null);
+    refreshWorkRemote.mockReset();
+    refreshWorkRemote.mockResolvedValue(null);
   });
 
   it("[critical] renders the collapsed widget with an unread badge", () => {
@@ -206,6 +260,11 @@ describe("App", () => {
       screen.getByRole("button", { name: /Invoice needs approval/ }),
     );
 
+    const markReadBtn = screen.getByRole("button", { name: "Mark as read" });
+    expect(markReadBtn).toBeInTheDocument();
+
+    fireEvent.click(markReadBtn);
+
     expect(
       screen.queryByText("Invoice needs approval"),
     ).not.toBeInTheDocument();
@@ -219,6 +278,29 @@ describe("App", () => {
         name: `Open ${agentName} — ${unreadCount - 1} unread notifications`,
       }),
     ).toBeInTheDocument();
+  });
+
+  it("marks previous notification as read when clicking another notification", async () => {
+    render(<App />);
+
+    openPanel();
+    await screen.findByRole("main", { name: panelName });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Invoice needs approval/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Mark as read" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Meeting starts in 20 minutes/ }),
+    );
+
+    expect(
+      screen.queryByText("Invoice needs approval"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(`${unreadCount - 1} new`)).toBeInTheDocument();
   });
   it("[critical] empties the list and clears the badge when everything is read", async () => {
     render(<App />);
@@ -302,6 +384,21 @@ describe("App", () => {
   });
 
   it("[critical] opens Settings with account cards and connects Outlook", async () => {
+    startOutlookConnect.mockImplementation(async () => {
+      loadConnectedAccounts.mockResolvedValue({
+        outlook: {
+          email: "you@company.com",
+          connectedAt: "Just now",
+        },
+      });
+      return {
+        authorizeUrl:
+          "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=test",
+        state: "oauth-state",
+        redirectUri: "http://127.0.0.1:8741/oauth/microsoft/callback",
+      };
+    });
+
     render(<App />);
 
     openPanel();
@@ -316,7 +413,8 @@ describe("App", () => {
     expect(screen.getByText("Microsoft Teams")).toBeInTheDocument();
     expect(screen.getAllByText("Coming soon").length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    // Outlook is first in the catalog; Jira has its own Connect button.
+    fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[0]);
 
     expect(
       await screen.findByRole("heading", { name: "Connect your mailbox" }),
@@ -326,7 +424,12 @@ describe("App", () => {
       screen.getByRole("button", { name: "Continue with Microsoft" }),
     );
 
-    expect(screen.getByText("Connected")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("open_external_url", {
+        url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=test",
+      });
+      expect(screen.getByText("Connected")).toBeInTheDocument();
+    });
     expect(
       screen.getByText(/Signed in as you@company.com/),
     ).toBeInTheDocument();
@@ -406,7 +509,7 @@ describe("App", () => {
     expect(screen.getByText("Tauri connected")).toBeInTheDocument();
   });
 
-  it("shows the Ask stub when that tab is selected", async () => {
+  it("asks to connect Jira in the Ask tab when Jira is not connected", async () => {
     render(<App />);
 
     openPanel();
@@ -416,5 +519,94 @@ describe("App", () => {
     expect(
       await screen.findByRole("heading", { name: `Ask ${agentName}` }),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Connect Jira" }));
+    expect(
+      await screen.findByRole("heading", { name: "Settings" }),
+    ).toBeInTheDocument();
+  });
+
+  it("[critical] shows synced Jira issues in the Ask tab and opens them", async () => {
+    loadWork.mockResolvedValue({
+      jira: {
+        status: "connected",
+        account: "you@company.com",
+        site: "https://example.atlassian.net",
+        syncedAt: new Date().toISOString(),
+        error: null,
+        items: [
+          {
+            key: "PROJ-1",
+            title: "Fix the scan",
+            status: "In Progress",
+            statusCategory: "in_progress",
+            priority: "High",
+            issueType: "Bug",
+            project: "PROJ",
+            sprint: "Sprint 12",
+            updated: null,
+            url: "https://example.atlassian.net/browse/PROJ-1",
+          },
+        ],
+      },
+    });
+
+    render(<App />);
+    openPanel();
+    await screen.findByRole("main", { name: panelName });
+    fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+
+    const issue = await screen.findByRole("button", {
+      name: "Open PROJ-1 in Jira: Fix the scan",
+    });
+    expect(screen.getByText("1 open")).toBeInTheDocument();
+    fireEvent.click(issue);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("open_external_url", {
+        url: "https://example.atlassian.net/browse/PROJ-1",
+      });
+    });
+  });
+
+  it("[critical] connects Jira from Settings through browser sign-in", async () => {
+    startJiraConnect.mockImplementation(async () => {
+      loadConnectedAccounts.mockResolvedValue({
+        jira: { email: "you@company.com", connectedAt: "Just now" },
+      });
+      return { authorizeUrl: "https://mcp.atlassian.com/v1/authorize?x=1" };
+    });
+
+    render(<App />);
+    openPanel();
+    await screen.findByRole("main", { name: panelName });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[1]);
+
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("open_external_url", {
+        url: "https://mcp.atlassian.com/v1/authorize?x=1",
+      });
+      expect(
+        screen.getByText("Signed in as you@company.com"),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it("shows the Jira connect error from the sidecar", async () => {
+    startJiraConnect.mockRejectedValue(new Error("Atlassian is unreachable"));
+
+    render(<App />);
+    openPanel();
+    await screen.findByRole("main", { name: panelName });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    await screen.findByRole("heading", { name: "Settings" });
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Connect" })[1]);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Atlassian is unreachable",
+    );
   });
 });

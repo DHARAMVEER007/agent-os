@@ -81,6 +81,19 @@ export async function markAllNotificationsReadRemote(): Promise<
   return loadNotifications();
 }
 
+export async function clearReadNotificationsRemote(): Promise<
+  AgentNotification[] | null
+> {
+  const response = await serviceFetch("/v1/notifications/read", {
+    method: "DELETE",
+  });
+  if (!response?.ok) {
+    return null;
+  }
+
+  return loadNotifications();
+}
+
 export async function saveReplyDraftRemote(
   id: number,
   draft: Pick<ReplyDraft, "subject" | "draftBody">,
@@ -104,6 +117,10 @@ const REFRESH_EVENT_TYPES = new Set([
   "notification.created",
   "notification.updated",
   "unread_count.changed",
+  "account.connected",
+  "account.disconnected",
+  "account.error",
+  "work.updated",
 ]);
 
 /// Opens a WebSocket to the sidecar event stream. Returns an unsubscribe fn.

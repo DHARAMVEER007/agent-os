@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -157,8 +158,48 @@ SEED_NOTIFICATIONS: list[dict[str, Any]] = [
 ]
 
 
+def format_notification_time(value: datetime | str | None) -> str:
+    """Format a timestamp for Activity: local date and time."""
+    parsed = _parse_datetime(value)
+    if parsed is None:
+        parsed = datetime.now(timezone.utc)
+    local = parsed.astimezone()
+    hour = local.strftime("%I").lstrip("0") or "0"
+    minute = local.strftime("%M")
+    period = local.strftime("%p")
+    day = str(local.day)
+    month = local.strftime("%b")
+    year = local.strftime("%Y")
+    return f"{day} {month} {year}, {hour}:{minute} {period}"
+
+
+def _parse_datetime(value: datetime | str | None) -> datetime | None:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def occurred_at_iso(value: datetime | str | None) -> str:
+    parsed = _parse_datetime(value) or datetime.now(timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
 def _row_to_notification(row: sqlite3.Row) -> dict[str, Any]:
     reply_raw = row["reply_draft_json"]
+    keys = row.keys() if hasattr(row, "keys") else ()
     return {
         "id": row["id"],
         "source": row["source"],
@@ -169,6 +210,7 @@ def _row_to_notification(row: sqlite3.Row) -> dict[str, Any]:
         "time": row["time_label"],
         "isRead": bool(row["is_read"]),
         "replyDraft": json.loads(reply_raw) if reply_raw else None,
+        "providerMessageId": row["provider_message_id"] if "provider_message_id" in keys else None,
     }
 
 
@@ -206,9 +248,9 @@ def list_notifications(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = connection.execute(
         """
         SELECT id, source, severity, action, title, detail, time_label,
-               is_read, reply_draft_json
+               is_read, reply_draft_json, provider_message_id
         FROM notifications
-        ORDER BY id ASC
+        ORDER BY datetime(created_at) DESC, id DESC
         """
     ).fetchall()
     return [_row_to_notification(row) for row in rows]
@@ -233,6 +275,31 @@ def mark_read(connection: sqlite3.Connection, notification_id: int) -> bool:
 def mark_all_read(connection: sqlite3.Connection) -> int:
     cursor = connection.execute(
         "UPDATE notifications SET is_read = 1 WHERE is_read = 0"
+    )
+    connection.commit()
+    return cursor.rowcount
+
+
+def delete_simulated_notifications(connection: sqlite3.Connection) -> int:
+    cursor = connection.execute(
+        "DELETE FROM notifications WHERE title LIKE 'Simulated alert %'"
+    )
+    connection.commit()
+    return cursor.rowcount
+
+
+def delete_demo_notifications(connection: sqlite3.Connection) -> int:
+    """Remove seed/demo rows that are not Graph mail."""
+    cursor = connection.execute(
+        "DELETE FROM notifications WHERE provider_message_id IS NULL"
+    )
+    connection.commit()
+    return cursor.rowcount
+
+
+def delete_read_notifications(connection: sqlite3.Connection) -> int:
+    cursor = connection.execute(
+        "DELETE FROM notifications WHERE is_read = 1"
     )
     connection.commit()
     return cursor.rowcount
@@ -276,7 +343,7 @@ def get_notification(
     row = connection.execute(
         """
         SELECT id, source, severity, action, title, detail, time_label,
-               is_read, reply_draft_json
+               is_read, reply_draft_json, provider_message_id
         FROM notifications
         WHERE id = ?
         """,
@@ -285,6 +352,30 @@ def get_notification(
     if row is None:
         return None
     return _row_to_notification(row)
+
+
+def get_provider_message_id(
+    connection: sqlite3.Connection,
+    notification_id: int,
+) -> str | None:
+    row = connection.execute(
+        "SELECT provider_message_id FROM notifications WHERE id = ?",
+        (notification_id,),
+    ).fetchone()
+    if row and row["provider_message_id"]:
+        return str(row["provider_message_id"])
+    return None
+
+
+def list_unread_provider_message_ids(connection: sqlite3.Connection) -> list[str]:
+    rows = connection.execute(
+        """
+        SELECT provider_message_id
+        FROM notifications
+        WHERE is_read = 0 AND provider_message_id IS NOT NULL
+        """
+    ).fetchall()
+    return [str(r["provider_message_id"]) for r in rows if r["provider_message_id"]]
 
 
 def insert_simulated_notification(
@@ -298,8 +389,8 @@ def insert_simulated_notification(
         """
         INSERT INTO notifications (
             id, source, severity, action, title, detail, time_label,
-            is_read, reply_draft_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            is_read, reply_draft_json, provider_message_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             notification_id,
@@ -308,12 +399,102 @@ def insert_simulated_notification(
             "none",
             title,
             detail,
-            "Now",
+            format_notification_time(None),
             0,
+            None,
             None,
         ),
     )
     connection.commit()
+    created = get_notification(connection, notification_id)
+    assert created is not None
+    return created
+
+
+def has_provider_message(
+    connection: sqlite3.Connection,
+    provider_message_id: str,
+) -> bool:
+    row = connection.execute(
+        """
+        SELECT 1 AS present
+        FROM notifications
+        WHERE provider_message_id = ?
+        LIMIT 1
+        """,
+        (provider_message_id,),
+    ).fetchone()
+    return row is not None
+
+
+def update_email_notification_time(
+    connection: sqlite3.Connection,
+    *,
+    provider_message_id: str,
+    received_at: datetime | str | None,
+) -> bool:
+    """Refresh date/time for an existing Outlook notification."""
+    if received_at is None:
+        return False
+    cursor = connection.execute(
+        """
+        UPDATE notifications
+        SET time_label = ?, created_at = ?
+        WHERE provider_message_id = ?
+        """,
+        (
+            format_notification_time(received_at),
+            occurred_at_iso(received_at),
+            provider_message_id,
+        ),
+    )
+    connection.commit()
+    return cursor.rowcount > 0
+
+
+def insert_email_notification(
+    connection: sqlite3.Connection,
+    *,
+    provider_message_id: str,
+    title: str,
+    detail: str,
+    severity: str = "normal",
+    is_read: bool = False,
+    received_at: datetime | str | None = None,
+) -> dict[str, Any] | None:
+    """Insert an Email notification keyed by Graph message id. None if duplicate."""
+    if has_provider_message(connection, provider_message_id):
+        return None
+
+    notification_id = next_notification_id(connection)
+    occurred = occurred_at_iso(received_at)
+    try:
+        connection.execute(
+            """
+            INSERT INTO notifications (
+                id, source, severity, action, title, detail, time_label,
+                is_read, reply_draft_json, provider_message_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notification_id,
+                "Email",
+                severity,
+                "none",
+                title,
+                detail,
+                format_notification_time(received_at),
+                1 if is_read else 0,
+                None,
+                provider_message_id,
+                occurred,
+            ),
+        )
+        connection.commit()
+    except sqlite3.IntegrityError:
+        connection.rollback()
+        return None
+
     created = get_notification(connection, notification_id)
     assert created is not None
     return created

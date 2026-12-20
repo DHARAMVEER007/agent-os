@@ -31,10 +31,13 @@ def test_list_notifications_returns_seeded_items(client: TestClient) -> None:
     payload = response.json()
     assert payload["unreadCount"] == 10
     assert len(payload["notifications"]) == 12
-    first = payload["notifications"][0]
-    assert first["title"] == "Reply ready for review"
-    assert first["isRead"] is False
-    assert first["replyDraft"]["to"] == "you@company.com"
+    titles = [item["title"] for item in payload["notifications"]]
+    assert titles[0] == "Position restored"
+    assert titles[-1] == "Reply ready for review"
+    reply_ready = next(item for item in payload["notifications"] if item["id"] == 1)
+    assert reply_ready["title"] == "Reply ready for review"
+    assert reply_ready["isRead"] is False
+    assert reply_ready["replyDraft"]["to"] == "you@company.com"
 
 
 def test_mark_one_read_updates_unread_count(client: TestClient) -> None:
@@ -71,3 +74,37 @@ def test_update_reply_draft(client: TestClient) -> None:
 
 def test_notifications_require_auth(client: TestClient) -> None:
     assert client.get("/v1/notifications").status_code == 401
+
+
+def test_clear_read_deletes_read_rows(client: TestClient) -> None:
+    client.post("/v1/notifications/read-all", headers=_auth())
+    response = client.delete("/v1/notifications/read", headers=_auth())
+    assert response.status_code == 200
+    assert response.json()["deleted"] == 12
+    listed = client.get("/v1/notifications", headers=_auth()).json()
+    assert listed["notifications"] == []
+    assert listed["unreadCount"] == 0
+
+
+def test_startup_removes_simulated_alerts(client: TestClient) -> None:
+    from agentos.persistence import notifications as repo
+
+    repo.insert_simulated_notification(client.app.state.db, 99)
+    removed = repo.delete_simulated_notifications(client.app.state.db)
+    assert removed == 1
+    titles = [
+        item["title"] for item in repo.list_notifications(client.app.state.db)
+    ]
+    assert all(not title.startswith("Simulated alert") for title in titles)
+
+
+def test_format_notification_time_uses_received_datetime() -> None:
+    from datetime import datetime, timezone
+
+    from agentos.persistence.notifications import format_notification_time
+
+    stamp = datetime(2026, 8, 18, 9, 15, tzinfo=timezone.utc)
+    label = format_notification_time(stamp)
+    assert "18 Aug 2026" in label
+    assert ":" in label
+    assert label.endswith("AM") or label.endswith("PM")

@@ -67,6 +67,37 @@ fn get_runtime_connection(sidecar: State<'_, SidecarHandle>) -> RuntimeConnectio
 }
 
 #[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("only http(s) URLs can be opened".into());
+    }
+
+    open_url_in_browser(&url).map_err(|error| error.to_string())
+}
+
+fn open_url_in_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").arg(url).spawn()?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()?;
+        return Ok(());
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn()?;
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn set_widget_expanded(
     window: WebviewWindow,
     layout: State<'_, Mutex<WidgetLayout>>,
@@ -124,6 +155,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_runtime_status,
             get_runtime_connection,
+            open_external_url,
             set_widget_expanded
         ])
         .build(tauri::generate_context!())

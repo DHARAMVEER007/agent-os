@@ -16,11 +16,11 @@ logger = logging.getLogger(__name__)
 
 
 def simulate_interval_seconds() -> float:
-    raw = os.environ.get("AGENTOS_SIMULATE_INTERVAL_SECONDS", "30")
+    raw = os.environ.get("AGENTOS_SIMULATE_INTERVAL_SECONDS", "0")
     try:
         return max(0.0, float(raw))
     except ValueError:
-        return 30.0
+        return 0.0
 
 
 async def run_notification_simulator(app: FastAPI) -> None:

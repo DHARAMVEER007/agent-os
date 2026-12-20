@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   accountCatalog,
-  connectOutlook,
   initialConnectedAccounts,
   initialDesktopPreferences,
+  initialEmailFilterSettings,
   initialNotificationPreferences,
 } from "./settingsModel";
 
@@ -12,19 +12,23 @@ import {
 //   - Null/undefined: N/A — catalog and defaults are constants.
 //   - Empty collection: covered by initialConnectedAccounts being empty.
 //   - Error path: N/A — pure fixtures with no failure mode.
-//   - External failure: N/A — no I/O yet; OAuth arrives later.
+//   - External failure: covered by Outlook OAuth API client + sidecar.
 //   - Concurrency: N/A — React state owns mutations.
 //   - Boundary arithmetic: N/A — no numeric ranges.
 //   - Tenant isolation: N/A — single-user desktop shell.
 //   - Encoding/locale: N/A — fixed English copy for now.
-//   - Idempotency: connectOutlook always returns a fresh mock session.
+//   - Idempotency: N/A — connect is owned by the sidecar OAuth session.
 
 describe("settingsModel", () => {
-  it("[critical] exposes Outlook as the only connectable account for now", () => {
-    const outlook = accountCatalog.find((account) => account.id === "outlook");
-    const others = accountCatalog.filter((account) => account.id !== "outlook");
+  it("[critical] exposes Outlook and Jira as the only connectable accounts for now", () => {
+    const connectable = accountCatalog
+      .filter((account) => account.availability === "available")
+      .map((account) => account.id);
+    const others = accountCatalog.filter(
+      (account) => !["outlook", "jira"].includes(account.id),
+    );
 
-    expect(outlook?.availability).toBe("available");
+    expect(connectable).toEqual(["outlook", "jira"]);
     expect(
       others.every((account) => account.availability === "comingSoon"),
     ).toBe(true);
@@ -32,13 +36,6 @@ describe("settingsModel", () => {
 
   it("starts with no connected accounts", () => {
     expect(initialConnectedAccounts).toEqual({});
-  });
-
-  it("creates a mock Outlook session on connect", () => {
-    expect(connectOutlook()).toEqual({
-      email: "you@company.com",
-      connectedAt: "Just now",
-    });
   });
 
   it("defaults desktop always-on-top on and launch-at-login off", () => {
@@ -52,5 +49,17 @@ describe("settingsModel", () => {
     expect(initialNotificationPreferences.quietHours).toBe(false);
     expect(initialNotificationPreferences.badgeForEmail).toBe(true);
     expect(initialNotificationPreferences.osNotifications).toBe(false);
+  });
+
+  it("defaults email filtering to focused_clean with automated suppression enabled", () => {
+    expect(initialEmailFilterSettings).toEqual({
+      filterMode: "focused_clean",
+      ignoreNoreply: true,
+      ignoreNewsletters: true,
+      requireDirectTo: false,
+      onlyUnread: false,
+      vipSenders: [],
+      blockedSenders: [],
+    });
   });
 });
