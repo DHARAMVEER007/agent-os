@@ -23,11 +23,14 @@ interface SettingsPanelProps {
   desktopPreferences: DesktopPreferences;
   emailFilterSettings?: EmailFilterSettings;
   notificationPreferences: NotificationPreferences;
+  onConnectJira?: () => void | Promise<void>;
   onConnectOutlook: () => void | Promise<void>;
   onDesktopChange: (next: DesktopPreferences) => void;
+  onDisconnectJira?: () => void;
   onDisconnectOutlook: () => void;
   onEmailFilterChange?: (next: EmailFilterSettings) => void;
   onNotificationChange: (next: NotificationPreferences) => void;
+  jiraError?: string | null;
   outlookError?: string | null;
   productVersion: string;
 }
@@ -173,16 +176,20 @@ export function SettingsPanel({
   desktopPreferences,
   emailFilterSettings = initialEmailFilterSettings,
   notificationPreferences,
+  onConnectJira,
   onConnectOutlook,
   onDesktopChange,
+  onDisconnectJira,
   onDisconnectOutlook,
   onEmailFilterChange,
   onNotificationChange,
+  jiraError = null,
   outlookError = null,
   productVersion,
 }: SettingsPanelProps) {
   const [isConsentOpen, setIsConsentOpen] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
+  const [isJiraConnecting, setIsJiraConnecting] = useState(false);
   const [runtimeStatus, setRuntimeStatus] = useState(initialRuntimeStatus);
   const [isCheckingRuntime, setIsCheckingRuntime] = useState(false);
 
@@ -221,6 +228,36 @@ export function SettingsPanel({
     }
   }
 
+  async function connectJira() {
+    if (!onConnectJira) {
+      return;
+    }
+    setIsJiraConnecting(true);
+    try {
+      await onConnectJira();
+    } catch {
+      // Error text is owned by App via jiraError.
+    } finally {
+      setIsJiraConnecting(false);
+    }
+  }
+
+  function connectAccount(id: AccountId) {
+    if (id === "outlook") {
+      setIsConsentOpen(true);
+    } else if (id === "jira") {
+      void connectJira();
+    }
+  }
+
+  function disconnectAccount(id: AccountId) {
+    if (id === "outlook") {
+      onDisconnectOutlook();
+    } else if (id === "jira") {
+      onDisconnectJira?.();
+    }
+  }
+
   return (
     <div className="settings-panel">
       <section className="panel-intro" aria-labelledby="settings-title">
@@ -239,17 +276,27 @@ export function SettingsPanel({
             Accounts
           </h3>
           <p className="settings-section__hint">
-            Connect the services {agentName} can monitor. Outlook is ready to
-            try; the rest arrive after Version 1.
+            Connect the services {agentName} can monitor. Outlook and Jira are
+            ready to try; the rest arrive after Version 1.
           </p>
           {outlookError ? (
             <p className="settings-section__error" role="alert">
               {outlookError}
             </p>
           ) : null}
+          {jiraError ? (
+            <p className="settings-section__error" role="alert">
+              {jiraError}
+            </p>
+          ) : null}
           {isConnecting ? (
             <p className="settings-section__hint">
               Waiting for Microsoft sign-in in your browser…
+            </p>
+          ) : null}
+          {isJiraConnecting ? (
+            <p className="settings-section__hint">
+              Waiting for Atlassian sign-in in your browser…
             </p>
           ) : null}
           <ul className="account-list">
@@ -258,8 +305,8 @@ export function SettingsPanel({
                 account={account}
                 connected={connectedAccounts[account.id]}
                 key={account.id}
-                onConnect={() => setIsConsentOpen(true)}
-                onDisconnect={onDisconnectOutlook}
+                onConnect={() => connectAccount(account.id)}
+                onDisconnect={() => disconnectAccount(account.id)}
               />
             ))}
           </ul>

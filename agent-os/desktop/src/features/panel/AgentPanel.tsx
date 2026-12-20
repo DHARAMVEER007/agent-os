@@ -12,6 +12,9 @@ import {
 } from "../../components/icons";
 import { startWindowDrag } from "../../lib/tauri/widgetWindow";
 import { ApprovalScreen } from "../approvals/ApprovalScreen";
+import { WorkSummary } from "../ask/WorkSummary";
+import type { WorkSnapshot } from "../../lib/api/work";
+import { emptyWork } from "../../lib/api/work";
 import { iconFor, toneFor } from "../notifications/appearance";
 import type {
   AgentNotification,
@@ -39,17 +42,23 @@ interface AgentPanelProps {
   connectedAccounts: Partial<Record<AccountId, ConnectedAccount>>;
   desktopPreferences: DesktopPreferences;
   emailFilterSettings?: EmailFilterSettings;
+  isRefreshingWork?: boolean;
+  jiraError?: string | null;
   notificationPreferences: NotificationPreferences;
   notifications: AgentNotification[];
   onCollapse: () => void;
+  onConnectJira?: () => void | Promise<void>;
   onConnectOutlook: () => void | Promise<void>;
   onDesktopChange: (next: DesktopPreferences) => void;
+  onDisconnectJira?: () => void;
   onDisconnectOutlook: () => void;
   onEmailFilterChange?: (next: EmailFilterSettings) => void;
   onClearRead: () => void;
   onMarkAllRead: () => void;
   onMarkRead: (id: number) => void;
   onNotificationChange: (next: NotificationPreferences) => void;
+  onOpenUrl?: (url: string) => void;
+  onRefreshWork?: () => void;
   onSaveReplyDraft: (
     id: number,
     draft: Pick<ReplyDraft, "subject" | "draftBody">,
@@ -58,6 +67,7 @@ interface AgentPanelProps {
   outlookError?: string | null;
   productVersion: string;
   unreadCount: number;
+  work?: WorkSnapshot;
 }
 
 export function AgentPanel({
@@ -66,22 +76,29 @@ export function AgentPanel({
   connectedAccounts,
   desktopPreferences,
   emailFilterSettings,
+  isRefreshingWork = false,
+  jiraError = null,
   notificationPreferences,
   notifications,
   onCollapse,
+  onConnectJira,
   onConnectOutlook,
   onDesktopChange,
+  onDisconnectJira,
   onDisconnectOutlook,
   onEmailFilterChange,
   onClearRead,
   onMarkAllRead,
   onMarkRead,
   onNotificationChange,
+  onOpenUrl = () => {},
+  onRefreshWork = () => {},
   onSaveReplyDraft,
   onTabChange,
   outlookError = null,
   productVersion,
   unreadCount,
+  work = emptyWork,
 }: AgentPanelProps) {
   const [isShowingRead, setIsShowingRead] = useState(false);
   const [approvalId, setApprovalId] = useState<number | null>(null);
@@ -375,11 +392,18 @@ export function AgentPanel({
               <h2 id="ask-title">Ask {agentName}</h2>
             </div>
           </div>
-          <p className="empty-state">
-            Chat with {agentName} will live here once the background service is
-            connected. For now, review Activity and connect accounts in
-            Settings.
-          </p>
+          <div className="ask-scroll">
+            <WorkSummary
+              isRefreshing={isRefreshingWork}
+              jira={work.jira}
+              onConnectJira={() => onTabChange("settings")}
+              onOpenUrl={onOpenUrl}
+              onRefresh={onRefreshWork}
+            />
+            <p className="empty-state">
+              Chat with {agentName} about this work arrives in a later update.
+            </p>
+          </div>
         </section>
       )}
 
@@ -390,8 +414,11 @@ export function AgentPanel({
           desktopPreferences={desktopPreferences}
           emailFilterSettings={emailFilterSettings}
           notificationPreferences={notificationPreferences}
+          jiraError={jiraError}
+          onConnectJira={onConnectJira}
           onConnectOutlook={onConnectOutlook}
           onDesktopChange={onDesktopChange}
+          onDisconnectJira={onDisconnectJira}
           onDisconnectOutlook={onDisconnectOutlook}
           onEmailFilterChange={onEmailFilterChange}
           onNotificationChange={onNotificationChange}

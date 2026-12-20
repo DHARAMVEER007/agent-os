@@ -10,10 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 
 from agentos.api.auth import require_session_token
+from agentos.integrations.atlassian import auth as atlassian_auth
 from agentos.integrations.microsoft import oauth
 from agentos.integrations.microsoft.oauth import OAuthConfigError
 from agentos.integrations.microsoft import secrets as outlook_secrets
 from agentos.persistence import accounts as accounts_repo
+from agentos.persistence import work_items as work_repo
+from agentos.workers import work_sync
 
 router = APIRouter()
 
@@ -55,6 +58,91 @@ async def disconnect_outlook(request: Request) -> dict[str, Any]:
         }
     )
     return {"disconnected": deleted}
+
+
+@accounts_api.post("/jira/connect")
+async def start_jira_connect(request: Request) -> dict[str, Any]:
+    app = request.app
+
+    async def on_connected(info: atlassian_auth.AtlassianConnection) -> None:
+        connection = app.state.db
+        work_sync.save_jira_site(connection, info)
+        account = accounts_repo.upsert_account(
+            connection,
+            provider="jira",
+            email=info.email,
+            status="connected",
+        )
+        await app.state.events.broadcast(
+            {
+                "type": "account.connected",
+                "provider": "jira",
+                "email": account["email"],
+            }
+        )
+        work_sync.schedule_jira_sync(app)
+
+    async def on_failed(message: str) -> None:
+        await app.state.events.broadcast(
+            {"type": "account.error", "provider": "jira", "message": message}
+        )
+
+    try:
+        authorize_url = await atlassian_auth.start_connect(on_connected, on_failed)
+    except Exception as error:  # noqa: BLE001 - surface a clear message to Settings
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(error) or "Could not start Atlassian sign-in.",
+        ) from error
+    return {"authorizeUrl": authorize_url}
+
+
+@accounts_api.delete("/jira")
+async def disconnect_jira(request: Request) -> dict[str, Any]:
+    connection = request.app.state.db
+    atlassian_auth.disconnect()
+    deleted = accounts_repo.delete_account(connection, "jira")
+    work_repo.clear_source(connection, work_sync.JIRA_SOURCE)
+    await request.app.state.events.broadcast(
+        {"type": "account.disconnected", "provider": "jira"}
+    )
+    await request.app.state.events.broadcast(
+        {"type": "work.updated", "source": work_sync.JIRA_SOURCE}
+    )
+    return {"disconnected": deleted}
+
+
+@router.get(atlassian_auth.CALLBACK_PATH)
+async def atlassian_oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    iss: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+) -> HTMLResponse:
+    accepted = atlassian_auth.complete_sign_in(
+        state=state,
+        code=code,
+        iss=iss,
+        error=error_description or error,
+    )
+    if not accepted:
+        return _html_page(
+            title="Jira connection failed",
+            body="This sign-in link has expired. Try Connect again from Settings.",
+            ok=False,
+        )
+    if error or not code:
+        return _html_page(
+            title="Jira connection failed",
+            body=error_description or error or "Missing authorization code.",
+            ok=False,
+        )
+    return _html_page(
+        title="Jira sign-in received",
+        body="You can close this tab and return to Rajveer.",
+        ok=True,
+    )
 
 
 @router.get("/oauth/microsoft/callback")

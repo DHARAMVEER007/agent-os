@@ -702,6 +702,159 @@ button {
   gap: 8px;
 }
 
+/* Ask tab: work items (Jira now, GitHub next) */
+.ask-scroll {
+  min-height: 0;
+  padding-bottom: 6px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.ask-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ask-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(23 96 68 / 18%);
+}
+
+.work-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.work-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: var(--mint);
+  background: var(--mint-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.work-sync {
+  margin: 0 6px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.work-sync__error {
+  color: #a15c07;
+}
+
+.work-empty {
+  padding: 18px 16px;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  border: 1px dashed #d3e3dd;
+  border-radius: 17px;
+  color: #6b7a74;
+  background: rgb(255 255 255 / 45%);
+  font-size: 13px;
+  text-align: center;
+}
+
+.work-empty p {
+  margin: 0;
+}
+
+.work-group + .work-group {
+  margin-top: 10px;
+}
+
+.work-group__title {
+  margin: 0 6px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.work-group__title span {
+  margin-left: 4px;
+  color: #97a5a0;
+}
+
+.work-list {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 7px;
+  list-style: none;
+}
+
+.work-item {
+  width: 100%;
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: inherit;
+  background: var(--card);
+  font: inherit;
+  text-align: left;
+}
+
+button.work-item {
+  cursor: pointer;
+}
+
+button.work-item:hover,
+button.work-item:focus-visible {
+  border-color: #b9d9cc;
+  background: #fff;
+}
+
+.work-item__key {
+  color: var(--mint);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.work-item__title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.work-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.work-item__status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #4b5a55;
+  background: #eef2f1;
+  font-weight: 600;
+}
+
+.work-item__status--in_progress {
+  color: #1d4f91;
+  background: #e5efff;
+}
+
+.work-item__status--done {
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+
 .settings-panel {
   min-height: 0;
   display: flex;

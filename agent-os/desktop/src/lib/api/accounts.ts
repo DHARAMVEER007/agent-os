@@ -59,8 +59,11 @@ export function accountsToConnectedMap(
 ): Partial<Record<AccountId, ConnectedAccount>> {
   const next: Partial<Record<AccountId, ConnectedAccount>> = {};
   for (const account of accounts) {
-    if (account.provider === "outlook" && account.status === "connected") {
-      next.outlook = {
+    if (account.status !== "connected") {
+      continue;
+    }
+    if (account.provider === "outlook" || account.provider === "jira") {
+      next[account.provider] = {
         email: account.email,
         connectedAt: formatConnectedAt(account.connectedAt),
       };
@@ -115,6 +118,40 @@ export async function startOutlookConnect(): Promise<OutlookConnectStart> {
 
 export async function disconnectOutlookRemote(): Promise<boolean> {
   const response = await serviceFetch("/v1/accounts/outlook", {
+    method: "DELETE",
+  });
+  return Boolean(response?.ok);
+}
+
+export async function startJiraConnect(): Promise<{ authorizeUrl: string }> {
+  const response = await serviceFetch("/v1/accounts/jira/connect", {
+    method: "POST",
+  });
+
+  if (!response) {
+    throw new Error(
+      "Background service is not ready. Wait for the sidecar, then try again.",
+    );
+  }
+
+  if (!response.ok) {
+    let detail = `Could not start Jira connect (${response.status})`;
+    try {
+      const payload = (await response.json()) as { detail?: string };
+      if (payload.detail) {
+        detail = payload.detail;
+      }
+    } catch {
+      // Keep the default message when the body is not JSON.
+    }
+    throw new Error(detail);
+  }
+
+  return (await response.json()) as { authorizeUrl: string };
+}
+
+export async function disconnectJiraRemote(): Promise<boolean> {
+  const response = await serviceFetch("/v1/accounts/jira", {
     method: "DELETE",
   });
   return Boolean(response?.ok);

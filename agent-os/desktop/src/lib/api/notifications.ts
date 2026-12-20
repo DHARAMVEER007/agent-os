@@ -119,6 +119,8 @@ const REFRESH_EVENT_TYPES = new Set([
   "unread_count.changed",
   "account.connected",
   "account.disconnected",
+  "account.error",
+  "work.updated",
 ]);
 
 /// Opens a WebSocket to the sidecar event stream. Returns an unsubscribe fn.

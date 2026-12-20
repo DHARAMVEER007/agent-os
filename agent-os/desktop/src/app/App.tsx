@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   countUnread,
@@ -28,8 +28,10 @@ import type {
 } from "../features/settings/settingsModel";
 import { FloatingWidget } from "../features/widget/FloatingWidget";
 import {
+  disconnectJiraRemote,
   disconnectOutlookRemote,
   loadConnectedAccounts,
+  startJiraConnect,
   startOutlookConnect,
 } from "../lib/api/accounts";
 import {
@@ -44,6 +46,8 @@ import {
   loadEmailFilterSettings,
   saveEmailFilterSettingsRemote,
 } from "../lib/api/settings";
+import type { WorkSnapshot } from "../lib/api/work";
+import { emptyWork, loadWork, refreshWorkRemote } from "../lib/api/work";
 import { openExternalUrl } from "../lib/tauri/runtime";
 import {
   onOpenSettingsRequest,
@@ -62,6 +66,17 @@ const ACCOUNT_EVENT_TYPES = new Set([
   "service.ready",
 ]);
 
+const WORK_EVENT_TYPES = new Set([
+  "work.updated",
+  "account.connected",
+  "account.disconnected",
+  "service.ready",
+]);
+
+/// Browser sign-in can take a while; poll accounts this long before giving up.
+const SIGN_IN_POLL_ATTEMPTS = 90;
+const SIGN_IN_POLL_MS = 2000;
+
 export function App() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>("activity");
@@ -79,6 +94,10 @@ export function App() {
   );
   const [emailFilterSettings, setEmailFilterSettings] =
     useState<EmailFilterSettings>(initialEmailFilterSettings);
+  const [work, setWork] = useState<WorkSnapshot>(emptyWork);
+  const [isRefreshingWork, setIsRefreshingWork] = useState(false);
+  const [jiraError, setJiraError] = useState<string | null>(null);
+  const jiraErrorRef = useRef<string | null>(null);
   const unreadCount = countUnread(notifications);
 
   const refreshAccounts = useCallback(async () => {
@@ -101,6 +120,12 @@ export function App() {
       }
     });
 
+    void loadWork().then((snapshot) => {
+      if (!cancelled && snapshot) {
+        setWork(snapshot);
+      }
+    });
+
     void loadEmailFilterSettings().then((filterSettings) => {
       if (!cancelled) {
         setEmailFilterSettings(filterSettings);
@@ -115,6 +140,32 @@ export function App() {
             if (event.type === "account.connected") {
               setOutlookError(null);
             }
+          }
+        });
+      }
+
+      if (event.type === "account.error" && event.provider === "jira") {
+        const message =
+          typeof event.message === "string"
+            ? event.message
+            : "Jira connection failed.";
+        jiraErrorRef.current = message;
+        setJiraError(message);
+      }
+
+      if (
+        event.type === "account.connected" &&
+        event.provider === "jira" &&
+        !cancelled
+      ) {
+        jiraErrorRef.current = null;
+        setJiraError(null);
+      }
+
+      if (WORK_EVENT_TYPES.has(event.type)) {
+        void loadWork().then((snapshot) => {
+          if (!cancelled && snapshot) {
+            setWork(snapshot);
           }
         });
       }
@@ -273,6 +324,67 @@ export function App() {
     await refreshAccounts();
   }
 
+  async function handleConnectJira() {
+    setJiraError(null);
+    jiraErrorRef.current = null;
+    try {
+      const started = await startJiraConnect();
+      await openExternalUrl(started.authorizeUrl);
+
+      for (let attempt = 0; attempt < SIGN_IN_POLL_ATTEMPTS; attempt += 1) {
+        const accounts = await loadConnectedAccounts();
+        if (accounts.jira) {
+          setConnectedAccounts(accounts);
+          setJiraError(null);
+          return;
+        }
+        if (jiraErrorRef.current) {
+          return;
+        }
+        await new Promise((resolve) => {
+          window.setTimeout(resolve, SIGN_IN_POLL_MS);
+        });
+      }
+      setJiraError("Jira sign-in did not finish. Try Connect again.");
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not start Jira connection.";
+      setJiraError(message);
+      throw error;
+    }
+  }
+
+  async function handleDisconnectJira() {
+    setJiraError(null);
+    setConnectedAccounts((current) => {
+      const next: Partial<Record<AccountId, ConnectedAccount>> = {
+        ...current,
+      };
+      delete next.jira;
+      return next;
+    });
+    setWork(emptyWork);
+    const ok = await disconnectJiraRemote();
+    if (!ok) {
+      setJiraError("Could not disconnect Jira. Try again.");
+    }
+    await refreshAccounts();
+  }
+
+  async function handleRefreshWork() {
+    setIsRefreshingWork(true);
+    try {
+      const snapshot = await refreshWorkRemote();
+      if (snapshot) {
+        setWork(snapshot);
+      }
+    } finally {
+      setIsRefreshingWork(false);
+    }
+  }
+
   async function handleMarkRead(id: number) {
     setNotifications((current) => markRead(current, id));
     const remote = await markNotificationReadRemote(id);
@@ -324,13 +436,17 @@ export function App() {
         connectedAccounts={connectedAccounts}
         desktopPreferences={desktopPreferences}
         emailFilterSettings={emailFilterSettings}
+        isRefreshingWork={isRefreshingWork}
+        jiraError={jiraError}
         notificationPreferences={notificationPreferences}
         notifications={notifications}
         onCollapse={() => void changeExpandedState(false)}
+        onConnectJira={() => handleConnectJira()}
         onConnectOutlook={() => handleConnectOutlook()}
         onDesktopChange={(next: DesktopPreferences) =>
           setDesktopPreferences(next)
         }
+        onDisconnectJira={() => void handleDisconnectJira()}
         onDisconnectOutlook={() => void handleDisconnectOutlook()}
         onEmailFilterChange={(next) => void handleEmailFilterChange(next)}
         onClearRead={() => void handleClearRead()}
@@ -339,11 +455,14 @@ export function App() {
         onNotificationChange={(next: NotificationPreferences) =>
           setNotificationPreferences(next)
         }
+        onOpenUrl={(url) => void openExternalUrl(url)}
+        onRefreshWork={() => void handleRefreshWork()}
         onSaveReplyDraft={(id, draft) => void handleSaveReplyDraft(id, draft)}
         onTabChange={setActiveTab}
         outlookError={outlookError}
         productVersion={PRODUCT_VERSION}
         unreadCount={unreadCount}
+        work={work}
       />
     );
   }

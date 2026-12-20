@@ -74,8 +74,8 @@ export const accountCatalog: AccountDefinition[] = [
   {
     id: "jira",
     name: "Jira",
-    description: "Issues assigned to you or awaiting your review.",
-    availability: "comingSoon",
+    description: "Your assigned issues in Ask, through Atlassian's MCP server.",
+    availability: "available",
     icon: TicketIcon,
     tone: "indigo",
   },

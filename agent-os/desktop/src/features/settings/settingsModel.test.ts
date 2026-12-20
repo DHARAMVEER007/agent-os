@@ -20,11 +20,15 @@ import {
 //   - Idempotency: N/A — connect is owned by the sidecar OAuth session.
 
 describe("settingsModel", () => {
-  it("[critical] exposes Outlook as the only connectable account for now", () => {
-    const outlook = accountCatalog.find((account) => account.id === "outlook");
-    const others = accountCatalog.filter((account) => account.id !== "outlook");
+  it("[critical] exposes Outlook and Jira as the only connectable accounts for now", () => {
+    const connectable = accountCatalog
+      .filter((account) => account.availability === "available")
+      .map((account) => account.id);
+    const others = accountCatalog.filter(
+      (account) => !["outlook", "jira"].includes(account.id),
+    );
 
-    expect(outlook?.availability).toBe("available");
+    expect(connectable).toEqual(["outlook", "jira"]);
     expect(
       others.every((account) => account.availability === "comingSoon"),
     ).toBe(true);
