@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -8,11 +8,22 @@ import {
 } from "../features/notifications/mockNotifications";
 import { App } from "./App";
 
-const { invoke, listen, onFocusChanged, startDragging } = vi.hoisted(() => ({
+const {
+  invoke,
+  listen,
+  onFocusChanged,
+  startDragging,
+  loadConnectedAccounts,
+  startOutlookConnect,
+  disconnectOutlookRemote,
+} = vi.hoisted(() => ({
   invoke: vi.fn().mockResolvedValue(undefined),
   listen: vi.fn().mockResolvedValue(() => {}),
   onFocusChanged: vi.fn().mockResolvedValue(() => {}),
   startDragging: vi.fn().mockResolvedValue(undefined),
+  loadConnectedAccounts: vi.fn().mockResolvedValue({}),
+  startOutlookConnect: vi.fn(),
+  disconnectOutlookRemote: vi.fn().mockResolvedValue(true),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -22,6 +33,22 @@ vi.mock("@tauri-apps/api/event", () => ({ listen }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onFocusChanged, startDragging }),
 }));
+
+vi.mock("../lib/api/accounts", () => ({
+  loadConnectedAccounts,
+  startOutlookConnect,
+  disconnectOutlookRemote,
+}));
+
+vi.mock("../lib/api/notifications", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../lib/api/notifications")>();
+  return {
+    ...actual,
+    loadNotifications: vi.fn().mockResolvedValue(mockNotifications),
+    subscribeToNotificationEvents: () => () => {},
+  };
+});
 
 const unreadCount = countUnread(mockNotifications);
 const readCount = selectRead(mockNotifications).length;
@@ -65,6 +92,11 @@ describe("App", () => {
     onFocusChanged.mockReset();
     onFocusChanged.mockResolvedValue(() => {});
     startDragging.mockClear();
+    loadConnectedAccounts.mockReset();
+    loadConnectedAccounts.mockResolvedValue({});
+    startOutlookConnect.mockReset();
+    disconnectOutlookRemote.mockReset();
+    disconnectOutlookRemote.mockResolvedValue(true);
   });
 
   it("[critical] renders the collapsed widget with an unread badge", () => {
@@ -206,6 +238,11 @@ describe("App", () => {
       screen.getByRole("button", { name: /Invoice needs approval/ }),
     );
 
+    const markReadBtn = screen.getByRole("button", { name: "Mark as read" });
+    expect(markReadBtn).toBeInTheDocument();
+
+    fireEvent.click(markReadBtn);
+
     expect(
       screen.queryByText("Invoice needs approval"),
     ).not.toBeInTheDocument();
@@ -219,6 +256,29 @@ describe("App", () => {
         name: `Open ${agentName} — ${unreadCount - 1} unread notifications`,
       }),
     ).toBeInTheDocument();
+  });
+
+  it("marks previous notification as read when clicking another notification", async () => {
+    render(<App />);
+
+    openPanel();
+    await screen.findByRole("main", { name: panelName });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Invoice needs approval/ }),
+    );
+    expect(
+      screen.getByRole("button", { name: "Mark as read" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Meeting starts in 20 minutes/ }),
+    );
+
+    expect(
+      screen.queryByText("Invoice needs approval"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(`${unreadCount - 1} new`)).toBeInTheDocument();
   });
   it("[critical] empties the list and clears the badge when everything is read", async () => {
     render(<App />);
@@ -302,6 +362,21 @@ describe("App", () => {
   });
 
   it("[critical] opens Settings with account cards and connects Outlook", async () => {
+    startOutlookConnect.mockImplementation(async () => {
+      loadConnectedAccounts.mockResolvedValue({
+        outlook: {
+          email: "you@company.com",
+          connectedAt: "Just now",
+        },
+      });
+      return {
+        authorizeUrl:
+          "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=test",
+        state: "oauth-state",
+        redirectUri: "http://127.0.0.1:8741/oauth/microsoft/callback",
+      };
+    });
+
     render(<App />);
 
     openPanel();
@@ -326,7 +401,12 @@ describe("App", () => {
       screen.getByRole("button", { name: "Continue with Microsoft" }),
     );
 
-    expect(screen.getByText("Connected")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("open_external_url", {
+        url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=test",
+      });
+      expect(screen.getByText("Connected")).toBeInTheDocument();
+    });
     expect(
       screen.getByText(/Signed in as you@company.com/),
     ).toBeInTheDocument();

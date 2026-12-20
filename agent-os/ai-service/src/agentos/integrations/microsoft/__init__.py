@@ -1,0 +1,1 @@
+"""Microsoft Graph / identity integrations."""

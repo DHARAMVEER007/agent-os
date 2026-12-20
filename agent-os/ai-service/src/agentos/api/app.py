@@ -9,12 +9,16 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from agentos import __version__
+from agentos.api.accounts import router as accounts_router
 from agentos.api.auth import require_session_token
 from agentos.api.events import EventHub
 from agentos.api.notifications import router as notifications_router
+from agentos.api.settings import router as settings_router
 from agentos.api.ws import router as events_router
 from agentos.persistence import connect, initialize_database
-from agentos.persistence.notifications import seed_if_empty
+from agentos.persistence import accounts as accounts_repo
+from agentos.persistence import notifications as notifications_repo
+from agentos.workers.outlook_inbox import run_outlook_inbox_poller
 from agentos.workers.simulator import run_notification_simulator
 
 
@@ -22,18 +26,23 @@ from agentos.workers.simulator import run_notification_simulator
 async def lifespan(app: FastAPI):
     connection = connect()
     initialize_database(connection)
-    seed_if_empty(connection)
+    notifications_repo.seed_if_empty(connection)
+    notifications_repo.delete_simulated_notifications(connection)
+    if accounts_repo.get_account(connection, "outlook"):
+        notifications_repo.delete_demo_notifications(connection)
     app.state.db = connection
     app.state.events = EventHub()
     simulator_task = asyncio.create_task(run_notification_simulator(app))
+    inbox_task = asyncio.create_task(run_outlook_inbox_poller(app))
     try:
         yield
     finally:
-        simulator_task.cancel()
-        try:
-            await simulator_task
-        except asyncio.CancelledError:
-            pass
+        for task in (simulator_task, inbox_task):
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
         connection.close()
 
 
@@ -57,6 +66,8 @@ app.add_middleware(
 
 app.include_router(notifications_router)
 app.include_router(events_router)
+app.include_router(accounts_router)
+app.include_router(settings_router)
 
 
 @app.get("/health", dependencies=[Depends(require_session_token)])

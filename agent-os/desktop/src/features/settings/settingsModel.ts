@@ -33,6 +33,19 @@ export interface DesktopPreferences {
   alwaysOnTop: boolean;
 }
 
+export type EmailFilterMode =
+  "focused_clean" | "high_signal" | "vip_only" | "all";
+
+export interface EmailFilterSettings {
+  filterMode: EmailFilterMode;
+  ignoreNoreply: boolean;
+  ignoreNewsletters: boolean;
+  requireDirectTo: boolean;
+  onlyUnread: boolean;
+  vipSenders: string[];
+  blockedSenders: string[];
+}
+
 export interface NotificationPreferences {
   quietHours: boolean;
   badgeForEmail: boolean;
@@ -109,9 +122,12 @@ export const initialDesktopPreferences: DesktopPreferences = {
   alwaysOnTop: true,
 };
 
-export function connectOutlook(): ConnectedAccount {
-  return {
-    email: "you@company.com",
-    connectedAt: "Just now",
-  };
-}
+export const initialEmailFilterSettings: EmailFilterSettings = {
+  filterMode: "focused_clean",
+  ignoreNoreply: true,
+  ignoreNewsletters: true,
+  requireDirectTo: false,
+  onlyUnread: false,
+  vipSenders: [],
+  blockedSenders: [],
+};

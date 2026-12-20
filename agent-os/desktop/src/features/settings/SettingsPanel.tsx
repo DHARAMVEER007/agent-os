@@ -11,19 +11,24 @@ import type {
   AccountId,
   ConnectedAccount,
   DesktopPreferences,
+  EmailFilterMode,
+  EmailFilterSettings,
   NotificationPreferences,
 } from "./settingsModel";
-import { accountCatalog } from "./settingsModel";
+import { accountCatalog, initialEmailFilterSettings } from "./settingsModel";
 
 interface SettingsPanelProps {
   agentName: string;
   connectedAccounts: Partial<Record<AccountId, ConnectedAccount>>;
   desktopPreferences: DesktopPreferences;
+  emailFilterSettings?: EmailFilterSettings;
   notificationPreferences: NotificationPreferences;
-  onConnectOutlook: () => void;
+  onConnectOutlook: () => void | Promise<void>;
   onDesktopChange: (next: DesktopPreferences) => void;
   onDisconnectOutlook: () => void;
+  onEmailFilterChange?: (next: EmailFilterSettings) => void;
   onNotificationChange: (next: NotificationPreferences) => void;
+  outlookError?: string | null;
   productVersion: string;
 }
 
@@ -146,8 +151,8 @@ function OutlookConsentSheet({
           <li>Stay signed in while the companion is running</li>
         </ul>
         <p className="consent-sheet__note">
-          This build uses a mock connection. Real OAuth arrives with the
-          background service.
+          Your browser will open Microsoft sign-in. Tokens stay in your OS
+          keychain — not in AgentOS settings or the local database.
         </p>
         <div className="consent-sheet__actions">
           <button className="primary-button" onClick={onContinue} type="button">
@@ -166,14 +171,18 @@ export function SettingsPanel({
   agentName,
   connectedAccounts,
   desktopPreferences,
+  emailFilterSettings = initialEmailFilterSettings,
   notificationPreferences,
   onConnectOutlook,
   onDesktopChange,
   onDisconnectOutlook,
+  onEmailFilterChange,
   onNotificationChange,
+  outlookError = null,
   productVersion,
 }: SettingsPanelProps) {
   const [isConsentOpen, setIsConsentOpen] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [runtimeStatus, setRuntimeStatus] = useState(initialRuntimeStatus);
   const [isCheckingRuntime, setIsCheckingRuntime] = useState(false);
 
@@ -200,9 +209,16 @@ export function SettingsPanel({
     }
   }
 
-  function confirmOutlookConnect() {
+  async function confirmOutlookConnect() {
     setIsConsentOpen(false);
-    onConnectOutlook();
+    setIsConnecting(true);
+    try {
+      await onConnectOutlook();
+    } catch {
+      // Error text is owned by App via outlookError.
+    } finally {
+      setIsConnecting(false);
+    }
   }
 
   return (
@@ -226,6 +242,16 @@ export function SettingsPanel({
             Connect the services {agentName} can monitor. Outlook is ready to
             try; the rest arrive after Version 1.
           </p>
+          {outlookError ? (
+            <p className="settings-section__error" role="alert">
+              {outlookError}
+            </p>
+          ) : null}
+          {isConnecting ? (
+            <p className="settings-section__hint">
+              Waiting for Microsoft sign-in in your browser…
+            </p>
+          ) : null}
           <ul className="account-list">
             {accountCatalog.map((account) => (
               <AccountCard
@@ -237,6 +263,84 @@ export function SettingsPanel({
               />
             ))}
           </ul>
+        </section>
+
+        <section
+          className="settings-section"
+          aria-labelledby="email-filter-heading"
+        >
+          <h3 className="settings-section__title" id="email-filter-heading">
+            Email Filtering &amp; Triage
+          </h3>
+          <p className="settings-section__hint">
+            Control which Outlook emails trigger notifications and surface in
+            your feed.
+          </p>
+          <div className="settings-card">
+            <div className="settings-field">
+              <span>Filter mode</span>
+              <select
+                aria-label="Email filter mode"
+                className="settings-select"
+                onChange={(event) =>
+                  onEmailFilterChange?.({
+                    ...emailFilterSettings,
+                    filterMode: event.target.value as EmailFilterMode,
+                  })
+                }
+                value={emailFilterSettings.filterMode}
+              >
+                <option value="focused_clean">
+                  Focused &amp; Clean (Recommended)
+                </option>
+                <option value="high_signal">
+                  High Signal (Strict direct &amp; VIP)
+                </option>
+                <option value="vip_only">VIP Contacts Only</option>
+                <option value="all">All Mail (Unfiltered)</option>
+              </select>
+            </div>
+            <Toggle
+              checked={emailFilterSettings.ignoreNoreply}
+              label="Ignore automated & no-reply bots"
+              onChange={(ignoreNoreply) =>
+                onEmailFilterChange?.({
+                  ...emailFilterSettings,
+                  ignoreNoreply,
+                })
+              }
+            />
+            <Toggle
+              checked={emailFilterSettings.ignoreNewsletters}
+              label="Ignore newsletters & marketing"
+              onChange={(ignoreNewsletters) =>
+                onEmailFilterChange?.({
+                  ...emailFilterSettings,
+                  ignoreNewsletters,
+                })
+              }
+            />
+            <Toggle
+              checked={emailFilterSettings.requireDirectTo}
+              label="Require direct recipient (in 'To:')"
+              onChange={(requireDirectTo) =>
+                onEmailFilterChange?.({
+                  ...emailFilterSettings,
+                  requireDirectTo,
+                })
+              }
+            />
+            <Toggle
+              checked={emailFilterSettings.onlyUnread}
+              label="Only notify for unread emails"
+              onChange={(onlyUnread) =>
+                onEmailFilterChange?.({
+                  ...emailFilterSettings,
+                  onlyUnread,
+                })
+              }
+            />
+          </div>
         </section>
 
         <section

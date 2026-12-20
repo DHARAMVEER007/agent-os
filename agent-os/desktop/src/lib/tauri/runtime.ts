@@ -45,3 +45,12 @@ export async function getRuntimeConnection(): Promise<RuntimeConnection> {
 
   return invoke<RuntimeConnection>("get_runtime_connection");
 }
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isRunningInTauri()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+
+  await invoke("open_external_url", { url });
+}

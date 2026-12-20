@@ -40,5 +40,11 @@ notifications in SQLite under `AGENTOS_DATA_DIR`.
 
 Realtime UI updates use `ws://127.0.0.1:<port>/v1/events?token=...`.
 
-Set `AGENTOS_SIMULATE_INTERVAL_SECONDS` (default `30`, `0` disables) to emit
-demo notifications while developing.
+Set `AGENTOS_SIMULATE_INTERVAL_SECONDS` (default `0`, disabled) to emit
+demo notifications while developing. Do not enable this when testing real mail.
+
+Set `AGENTOS_OUTLOOK_POLL_SECONDS` (default `60`, `0` disables) to poll the
+connected Outlook inbox via Microsoft Graph and create Email notifications.
+
+Outlook OAuth: set `AGENTOS_MS_CLIENT_ID` and follow
+[docs/development/outlook-oauth.md](../docs/development/outlook-oauth.md).
